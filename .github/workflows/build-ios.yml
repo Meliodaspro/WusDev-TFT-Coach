@@ -1,0 +1,58 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ios.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Xcode and install XcodeGen
+        shell: bash
+        run: |
+          xcodebuild -version
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK: $sdk_version"
+          test "${sdk_version%%.*}" -ge 26
+          if ! command -v xcodegen >/dev/null; then
+            brew install xcodegen
+          fi
+      - name: Generate and build for iPhone
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild -project WusDevTFTCoach.xcodeproj \
+            -scheme WusDevTFTCoach -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath ../build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Verify and package unsigned IPA
+        shell: bash
+        run: |
+          app=build/DerivedData/Build/Products/Release-iphoneos/WusDevTFTCoach.app
+          extension="$app/PlugIns/Broadcast.appex"
+          test -x "$app/WusDevTFTCoach"
+          test -x "$extension/Broadcast"
+          test ! -e "$app/_CodeSignature"
+          test ! -e "$extension/_CodeSignature"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = cloud.wusdev.tftcoach
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$extension/Info.plist")" = cloud.wusdev.tftcoach.broadcast
+          mkdir -p build/Payload
+          cp -R "$app" build/Payload/
+          cd build
+          zip -qr WusDev-TFT-Coach-unsigned.ipa Payload
+          unzip -t WusDev-TFT-Coach-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WusDev-TFT-Coach-unsigned
+          path: build/WusDev-TFT-Coach-unsigned.ipa
+          if-no-files-found: error
