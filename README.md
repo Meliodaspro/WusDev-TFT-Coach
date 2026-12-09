@@ -1,63 +1,64 @@
-# WusDev TFT AI Coach · Phase 1
+# WusDev TFT Coach
 
-Ứng dụng SwiftUI thử nghiệm cho iPhone. ReplayKit gửi ảnh JPEG qua HTTPS đến FastAPI khi người dùng chủ động bắt đầu chia sẻ. PiP phát khung hình do AVKit hiển thị với đồng hồ cập nhật mỗi giây. Phase 1 dùng nội dung thử nghiệm và chưa có OCR hay AI.
+Moblin hoặc ScreenStream chia sẻ màn hình iPhone qua RTMP. Ubuntu nhận video bằng MediaMTX, lấy frame bằng FFmpeg, đọc HUD bằng OpenCV/Tesseract và hỏi Ollama về kinh tế. WusDev chỉ nhận kết quả qua HTTPS và hiển thị PiP. Người dùng tự bắt đầu chia sẻ và tự thao tác trong TFT.
 
-## Chạy backend trên Ubuntu
+## 1. Nhận video trên Ubuntu
 
-Chạy từ thư mục gốc bằng Python 3.10 trở lên.
+Cần `mediamtx`, `ffmpeg`, `tesseract`, Python 3.10+ và Ollama. MediaMTX có thể chạy từ binary giải nén trong thư mục người dùng. Tải đúng bản Linux từ [MediaMTX](https://mediamtx.org/docs/kickoff/install).
+
+```bash
+cp deploy/mediamtx.yml deploy/mediamtx.local.yml
+```
+
+Thay `REPLACE_WITH_RANDOM_PASSWORD` bằng mật khẩu dài, ngẫu nhiên trong bản local. Giới hạn TCP 1935 ở mạng riêng. Đổi `rtmpAddress` từ `127.0.0.1:1935` sang `<IP-riêng-Ubuntu>:1935` để chỉ lắng nghe trên địa chỉ muốn dùng, ví dụ IP Tailscale. RTSP đọc nội bộ qua loopback.
+
+```bash
+mediamtx deploy/mediamtx.local.yml
+```
+
+Trong Moblin dùng nguồn **Screen Capture**, H.264 và Custom RTMP. Nếu ứng dụng có ô Server URL và stream key, nhập server `rtmp://<IP-riêng>:1935` và key `tft?user=publisher&pass=<mật-khẩu>`. Nếu ứng dụng nhận một URL đầy đủ, nhập `rtmp://<IP-riêng>:1935/tft?user=publisher&pass=<mật-khẩu>`. Dùng mật khẩu URL-safe. Thử nguồn hình thay đổi khi đã vào TFT. Nếu Moblin đứng hình, dùng ScreenStream làm đối chứng. [Xác thực MediaMTX](https://mediamtx.org/docs/features/authentication)
+
+Qua Internet, dùng IP mạng riêng của Ubuntu qua Cloudflare One Client với private route, hoặc IP Tailscale khi hai thiết bị ở cùng tailnet. Giữ hostname HTTPS qua Cloudflare Tunnel cho API FastAPI, không dùng hostname HTTPS đó trong ô Custom RTMP. Không cần port forward trên router.
+
+## 2. Hiệu chỉnh OCR
+
+Khi nhận được luồng, chụp một frame mẫu có đủ HUD. Lệnh chỉ lưu một ảnh khi bạn chủ động chạy để hiệu chỉnh:
+
+```bash
+ffmpeg -rtsp_transport tcp -i rtsp://127.0.0.1:8554/tft \
+  -vf scale=960:540 -frames:v 1 /tmp/wusdev-calibration.png
+```
+
+Mở ảnh, lấy tọa độ pixel `[x, y, width, height]` của bốn vùng: vòng đấu, vàng, máu **của bạn** và cấp. Tạo `backend/roi.local.json` với các khóa `round`, `gold`, `hp`, `level` và giá trị là mảng tọa độ tương ứng. Vùng phải nằm trong ảnh 960×540. Chọn vùng chỉ chứa chữ số cần đọc và giữ PiP tránh che HUD. Không có tọa độ mặc định vì chúng phụ thuộc kích thước, UI và bố cục luồng. Xoá ảnh mẫu khi đã hiệu chỉnh xong.
+
+## 3. Chạy backend
 
 ```bash
 python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r backend/requirements.txt
+.venv/bin/python -m pip install -r backend/requirements-vision.txt
+export TFT_RTSP_URL=rtsp://127.0.0.1:8554/tft
+export TFT_ROI_FILE=backend/roi.local.json
+export TFT_OLLAMA_MODEL=tft-qwen3:latest
 read -rsp 'TFT API token: ' TFT_API_TOKEN
 export TFT_API_TOKEN
 printf '\n'
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8796
+.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8796
 ```
 
-Dùng token ngẫu nhiên đủ dài và nhập cùng giá trị vào iPhone. Chạy một Uvicorn worker vì session và bộ đếm nằm trong bộ nhớ của tiến trình. Backend chỉ lưu số liệu và hash, còn dữ liệu JPEG được giải phóng sau khi xử lý request. Phase 1 kiểm tra dấu đầu/cuối JPEG và giới hạn dung lượng, chưa giải mã ảnh.
-
-Nếu dùng Cloudflare Tunnel, trên tunnel đã có hãy cấu hình một hostname HTTPS chuyên cho backend này, trỏ đến `http://127.0.0.1:8796`. App dùng Bearer token của FastAPI và cần đường dẫn HTTP API truy cập được trực tiếp, không qua màn hình đăng nhập hoặc redirect. Nhập URL HTTPS gốc của hostname vào app, ví dụ `https://tft.wusdev.cloud` nếu đã tạo hostname đó. Workspace chưa thay đổi cấu hình Cloudflare, Nginx hoặc Ollama.
-
-Lệnh kiểm tra từ một terminal đã export token:
+Nếu chỉ thử luồng video, có thể bỏ `TFT_ROI_FILE`. Backend vẫn báo đã nhận video và chờ hiệu chỉnh OCR. Chỉ đặt `TFT_GAME_PATCH=19.1` nếu xác minh được trận thuộc bản mà model hỗ trợ. Model tham chiếu được huấn luyện cho TFT Set 19 patch 19.1. Backend giữ lời tư vấn tắt khi chưa xác nhận patch. OCR hiện thử nghiệm đọc bốn số liệu HUD và chỉ cung cấp lời khuyên kinh tế `save`, `level` hoặc `roll`. [Tài liệu model](https://github.com/34306/LLM_TFT#prompt-format)
 
 ```bash
 curl --fail http://127.0.0.1:8796/health
 curl --fail -H "Authorization: Bearer $TFT_API_TOKEN" \
-  http://127.0.0.1:8796/api/status
+  http://127.0.0.1:8796/api/live/advice
 ```
 
-| API | Hành vi |
-| --- | --- |
-| `GET /health` | Trạng thái tiến trình, không cần token. |
-| `POST /api/session` | Tạo session, trả `session_id`. |
-| `POST /api/frame` | Nhận body JPEG tối đa 2 MiB, dùng `X-Session-ID` và `Content-Type: image/jpeg`. |
-| `GET /api/status` | Số frame và frame trùng của các session còn hiệu lực. Có thể lọc bằng `X-Session-ID`. |
-| `GET /api/advice` | Cần `X-Session-ID` hợp lệ, trả `advice: null` trong Phase 1. |
+Giữ hostname Cloudflare HTTPS hiện có trỏ tới `http://127.0.0.1:8796`. Backend và Ollama chạy một worker trên loopback, API chỉ trả kết quả mới nhất từ một luồng `tft`.
 
-Các route `/api/*` yêu cầu `Authorization: Bearer <token>`. Session hết hạn sau 15 phút không gửi frame hoặc khởi động lại backend. Số liệu biến mất khi session hết hạn. Extension lấy một mẫu mỗi 2 giây mặc định, cạnh dài tối đa 960 px. Frame giống lần gửi thành công trước được bỏ qua, trừ lần gửi giữ session sau 30 giây. Khi mất mạng, extension thử lại với frame đủ điều kiện tiếp theo, và tạo session mới khi backend trả 404.
+## 4. Build, ký và thử trên iPhone
 
-## Build IPA
+Chạy workflow **Build unsigned iOS IPA** rồi tải artifact `WusDev-TFT-Coach-unsigned`. App dùng Bundle ID `app.river3191.autumn57` và chỉ có một target. Ký bằng profile Ad Hoc tương ứng, giữ nguyên Bundle ID và kiểm tra UDID của iPhone có trong profile. Không cần upload chứng chỉ hay profile lên GitHub.
 
-Đưa source lên kho GitHub của dự án. Trong **Actions**, chạy **Build unsigned iOS IPA** hoặc push thay đổi dưới `ios/`. Workflow dùng macOS 26, kiểm tra iPhoneOS SDK, chạy XcodeGen và build cả app lẫn extension cho thiết bị. Tải artifact rồi giải nén để lấy `WusDev-TFT-Coach-unsigned.ipa`. IPA chứa `Payload/WusDevTFTCoach.app/PlugIns/Broadcast.appex`. GitHub Actions chỉ build và đóng gói, nên không cần tải chứng chỉ hay khóa riêng lên GitHub.
+Trong WusDev, nhập URL HTTPS gốc và token rồi bấm **Kết nối**. Thử mở PiP trước, sau đó bật broadcast từ app livestream và vào TFT. Kiểm tra video đầu vào và đồng hồ PiP cùng thay đổi, sau đó kiểm tra lời tư vấn cập nhật khi chuyển vòng. Lặp lại qua 4G/5G. Kết quả cập nhật PiP khi app xuống nền phụ thuộc iOS và còn cần xác minh trên thiết bị thật.
 
-## Ký thử bằng ESign
-
-1. Trong Apple Developer, tạo hai App ID tường minh `cloud.wusdev.tftcoach` và `cloud.wusdev.tftcoach.broadcast`, bật App Groups cho cả hai và gán `group.cloud.wusdev.tftcoach`.
-2. Tạo provisioning profile cài thử phù hợp cho từng App ID. Cả hai profile phải ủy quyền App Group và khớp team, chứng chỉ ký, cũng như UDID của iPhone khi dùng profile Development hoặc Ad Hoc.
-3. Import IPA, chứng chỉ `.p12` và hai profile vào ESign. Giữ nguyên bundle ID và Broadcast Extension. Bản ESign dùng để thử phải ký được cả `.app` lẫn `.appex` với profile tương ứng, và áp dụng entitlement `com.apple.security.application-groups` với cùng group cho cả hai chữ ký. Giá trị entitlement có trong [AppGroup.entitlements](ios/Shared/AppGroup.entitlements). IPA chưa ký chưa có các entitlement trong chữ ký. Nếu ESign chỉ áp dụng một profile hoặc loại bỏ App Group/extension, cách ký đó không đáp ứng được PoC.
-4. Cài bản đã ký. Thử **Lưu cấu hình** để xác minh app mở được App Group. Sau đó kiểm tra extension xuất hiện trong bộ chọn broadcast và backend nhận frame để xác minh phần extension.
-
-[Đăng ký App Group](https://developer.apple.com/help/account/identifiers/register-an-app-group/) · [Bật App Groups trên App ID](https://developer.apple.com/help/account/identifiers/enable-app-capabilities/) · [Entitlement App Groups](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.application-groups)
-
-## Kiểm thử trên iPhone 14 Pro Max
-
-1. Xác nhận `/health` truy cập được qua hostname HTTPS. Lưu địa chỉ và token trong app.
-2. Chọn **Chia sẻ màn hình** rồi **Bắt đầu truyền phát** trong hộp thoại iOS. Mở nội dung có chuyển động và theo dõi `/api/status`. `frames_received` và `last_frame_at` phải tăng khi ảnh thay đổi.
-3. Thử **Bắt đầu PiP**. Mở TFT, xoay ngang và kiểm tra đồng hồ PiP có tiếp tục chạy đồng thời với việc backend nhận frame hay không.
-4. Ngắt mạng rồi bật lại, kiểm tra backend nhận frame mới. Dừng broadcast từ iOS và xác nhận dấu thời gian frame không đổi sau khi request đang chạy kết thúc.
-
-Apple đánh dấu `RPBroadcastSampleHandler` là deprecated trong tài liệu hiện hành. Khả năng chạy trên iOS 26, ký với ESign và duy trì PiP đồng thời với ReplayKit khi vào TFT là các điều kiện cần kiểm chứng trên thiết bị thật. [Tài liệu ReplayKit](https://developer.apple.com/documentation/replaykit/rpbroadcastsamplehandler) · [Tài liệu AVKit](https://developer.apple.com/videos/play/wwdc2021/10290/)
-
-Xem [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) để biết kết quả kiểm tra tại workspace. Tài liệu yêu cầu ban đầu nằm trong [PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md).
+Xem [trạng thái kiểm thử](IMPLEMENTATION_STATUS.md) và [tài liệu dự án ban đầu](docs/PROJECT_BRIEF.md).

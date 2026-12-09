@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import os
 import secrets
@@ -6,6 +7,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+
+from .live import LiveCoach
 
 MAX_FRAME_BYTES = 2 * 1024 * 1024
 MAX_SESSIONS = 64
@@ -31,7 +34,15 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("Set TFT_API_TOKEN before starting the backend.")
     app.state.token = token.encode()
     app.state.sessions = {}
-    yield
+    coach = LiveCoach()
+    app.state.live_coach = coach
+    tasks = [asyncio.create_task(coach.ingest()), asyncio.create_task(coach.analyze())] if coach.source else []
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 app = FastAPI(title="WusDev TFT Coach", version="0.1.0", lifespan=lifespan)
@@ -129,3 +140,8 @@ async def status(request: Request):
 async def advice(request: Request):
     require_session(request)
     return {"phase": 1, "advice": None}
+
+
+@app.get("/api/live/advice", dependencies=[Depends(require_token)])
+async def live_advice(request: Request):
+    return request.app.state.live_coach.snapshot()

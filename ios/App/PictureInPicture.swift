@@ -13,6 +13,9 @@ final class PictureInPicture: NSObject, ObservableObject {
     @Published private(set) var isActive = false
     @Published private(set) var status = "Đang chuẩn bị PiP…"
 
+    var adviceTitle = "Chờ kết nối backend"
+    var adviceDetail = ""
+
     private var controller: AVPictureInPictureController?
     private var observation: NSKeyValueObservation?
     private var timer: Timer?
@@ -50,7 +53,7 @@ final class PictureInPicture: NSObject, ObservableObject {
                 if possible { self?.startIfReady() }
             }
         }
-        status = "PoC PiP · đồng hồ cập nhật mỗi giây"
+        status = "Mở PiP để xem tư vấn khi đang chơi TFT."
     }
 
     func toggle() {
@@ -68,7 +71,7 @@ final class PictureInPicture: NSObject, ObservableObject {
                     guard let self, self.isStarting else { return }
                     self.isStarting = false
                     self.status = self.displayLayer.sampleBufferRenderer.status == .rendering
-                        ? "iOS chưa cho phép PiP. Hãy dừng chia sẻ màn hình và thử lại."
+                        ? "iOS chưa cho phép PiP. Thử mở PiP trước khi bắt đầu livestream."
                         : "PiP chưa có khung hình hiển thị. Hãy mở lại app và thử lại."
                     self.deactivateAudio()
                 }
@@ -149,11 +152,17 @@ final class PictureInPicture: NSObject, ObservableObject {
         context.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
         ("WusDev TFT Coach" as NSString).draw(at: CGPoint(x: 32, y: 35),
             withAttributes: [.font: UIFont.boldSystemFont(ofSize: 42), .foregroundColor: UIColor.white])
-        ("Khung hình thử nghiệm" as NSString).draw(at: CGPoint(x: 32, y: 110),
-            withAttributes: [.font: UIFont.systemFont(ofSize: 32), .foregroundColor: UIColor.white])
-        (clock as NSString).draw(at: CGPoint(x: 32, y: 175),
-            withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 86, weight: .bold),
-                             .foregroundColor: UIColor.systemMint])
+        (adviceTitle as NSString).draw(with: CGRect(x: 32, y: 110, width: 576, height: 126),
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            attributes: [.font: UIFont.boldSystemFont(ofSize: 34), .foregroundColor: UIColor.systemMint],
+            context: nil)
+        (adviceDetail as NSString).draw(with: CGRect(x: 32, y: 242, width: 576, height: 65),
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            attributes: [.font: UIFont.systemFont(ofSize: 26), .foregroundColor: UIColor.white],
+            context: nil)
+        (clock as NSString).draw(at: CGPoint(x: 32, y: 318),
+            withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 22, weight: .medium),
+                             .foregroundColor: UIColor.lightGray])
         return true
     }
 }

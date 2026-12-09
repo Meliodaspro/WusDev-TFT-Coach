@@ -5,3 +5,6 @@ __pycache__/
 ios/*.xcodeproj/
 build/
 *.ipa
+
+deploy/mediamtx.local.yml
+backend/roi.local.json

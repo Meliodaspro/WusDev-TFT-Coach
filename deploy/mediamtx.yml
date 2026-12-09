@@ -1,0 +1,22 @@
+rtspAddress: "127.0.0.1:8554"
+rtspTransports: [tcp]
+rtmpAddress: "127.0.0.1:1935"
+hls: no
+webrtc: no
+srt: no
+authMethod: internal
+authInternalUsers:
+  - user: publisher
+    pass: REPLACE_WITH_RANDOM_PASSWORD
+    permissions:
+      - action: publish
+        path: tft
+  - user: any
+    ips: ["127.0.0.1"]
+    permissions:
+      - action: read
+        path: tft
+paths:
+  tft:
+    source: publisher
+    record: no

@@ -39,13 +39,10 @@ jobs:
         shell: bash
         run: |
           app=build/DerivedData/Build/Products/Release-iphoneos/WusDevTFTCoach.app
-          extension="$app/PlugIns/Broadcast.appex"
           test -x "$app/WusDevTFTCoach"
-          test -x "$extension/Broadcast"
           test ! -e "$app/_CodeSignature"
-          test ! -e "$extension/_CodeSignature"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = cloud.wusdev.tftcoach
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$extension/Info.plist")" = cloud.wusdev.tftcoach.broadcast
+          test ! -d "$app/PlugIns"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = app.river3191.autumn57
           mkdir -p build/Payload
           cp -R "$app" build/Payload/
           cd build
