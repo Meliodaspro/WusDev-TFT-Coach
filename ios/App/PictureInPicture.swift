@@ -8,13 +8,15 @@ import UIKit
 
 final class PictureInPicture: NSObject, ObservableObject {
     let displayLayer = AVSampleBufferDisplayLayer()
-    @Published private(set) var isPossible = false
+    @Published private(set) var isSupported = AVPictureInPictureController.isPictureInPictureSupported()
+    @Published private(set) var isStarting = false
     @Published private(set) var isActive = false
     @Published private(set) var status = "Đang chuẩn bị PiP…"
 
     private var controller: AVPictureInPictureController?
     private var observation: NSKeyValueObservation?
     private var timer: Timer?
+    private var readinessTimeout: DispatchWorkItem?
     private let startedAt = ProcessInfo.processInfo.systemUptime
 
     func prepare() {
@@ -25,9 +27,14 @@ final class PictureInPicture: NSObject, ObservableObject {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
 
-        guard AVPictureInPictureController.isPictureInPictureSupported() else {
+        guard isSupported else {
             status = "Thiết bị này không hỗ trợ PiP."
             return
+        }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+        } catch {
+            status = "Không cấu hình được phiên phát: \(error.localizedDescription)"
         }
         let source = AVPictureInPictureController.ContentSource(
             sampleBufferDisplayLayer: displayLayer, playbackDelegate: self
@@ -39,7 +46,9 @@ final class PictureInPicture: NSObject, ObservableObject {
         observation = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) {
             [weak self] controller, _ in
             let possible = controller.isPictureInPicturePossible
-            DispatchQueue.main.async { self?.isPossible = possible }
+            DispatchQueue.main.async {
+                if possible { self?.startIfReady() }
+            }
         }
         status = "PoC PiP · đồng hồ cập nhật mỗi giây"
     }
@@ -48,16 +57,41 @@ final class PictureInPicture: NSObject, ObservableObject {
         guard let controller else { return }
         if controller.isPictureInPictureActive {
             controller.stopPictureInPicture()
-        } else if controller.isPictureInPicturePossible {
+        } else if !isStarting {
             do {
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
                 try session.setActive(true)
-                controller.startPictureInPicture()
+                isStarting = true
+                status = "Đang chờ iOS mở PiP…"
+                let timeout = DispatchWorkItem { [weak self] in
+                    guard let self, self.isStarting else { return }
+                    self.isStarting = false
+                    self.status = self.displayLayer.isReadyForDisplay
+                        ? "iOS chưa cho phép PiP. Hãy dừng chia sẻ màn hình và thử lại."
+                        : "PiP chưa có khung hình hiển thị. Hãy mở lại app và thử lại."
+                    self.deactivateAudio()
+                }
+                readinessTimeout = timeout
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: timeout)
+                controller.invalidatePlaybackState()
+                startIfReady()
             } catch {
                 status = "Không thiết lập được phiên phát cho PiP: \(error.localizedDescription)"
             }
         }
+    }
+
+    private func startIfReady() {
+        guard isStarting, readinessTimeout != nil, let controller,
+              controller.isPictureInPicturePossible else { return }
+        readinessTimeout?.cancel()
+        readinessTimeout = nil
+        controller.startPictureInPicture()
+    }
+
+    private func deactivateAudio() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     deinit { timer?.invalidate() }
@@ -126,6 +160,7 @@ final class PictureInPicture: NSObject, ObservableObject {
 
 extension PictureInPicture: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        isStarting = false
         isActive = true
         status = "PiP đang chạy"
     }
@@ -133,13 +168,15 @@ extension PictureInPicture: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         isActive = false
         status = "Đã dừng PiP"
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        deactivateAudio()
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,
                                     failedToStartPictureInPictureWithError error: Error) {
-        status = "Không mở được PiP: \(error.localizedDescription)"
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        isStarting = false
+        let detail = error as NSError
+        status = "Không mở được PiP (\(detail.domain) \(detail.code)): \(detail.localizedDescription)"
+        deactivateAudio()
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,

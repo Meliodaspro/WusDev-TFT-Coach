@@ -24,7 +24,7 @@ struct CoachView: View {
                     .accessibilityLabel("Khung hình thử nghiệm Picture-in-Picture")
                 Button(pip.isActive ? "Dừng PiP" : "Bắt đầu PiP") { pip.toggle() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!pip.isPossible && !pip.isActive)
+                    .disabled(!pip.isSupported || pip.isStarting)
                 Text(pip.status).font(.footnote)
                 TextField("Địa chỉ HTTPS của backend", text: $address)
                     .keyboardType(.URL)
