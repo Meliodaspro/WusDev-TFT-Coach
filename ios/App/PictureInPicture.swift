@@ -67,7 +67,7 @@ final class PictureInPicture: NSObject, ObservableObject {
                 let timeout = DispatchWorkItem { [weak self] in
                     guard let self, self.isStarting else { return }
                     self.isStarting = false
-                    self.status = self.displayLayer.isReadyForDisplay
+                    self.status = self.displayLayer.sampleBufferRenderer.status == .rendering
                         ? "iOS chưa cho phép PiP. Hãy dừng chia sẻ màn hình và thử lại."
                         : "PiP chưa có khung hình hiển thị. Hãy mở lại app và thử lại."
                     self.deactivateAudio()
