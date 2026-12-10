@@ -34,12 +34,17 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("Set TFT_API_TOKEN before starting the backend.")
     app.state.token = token.encode()
     app.state.sessions = {}
-    coach = LiveCoach()
+    coach = LiveCoach(os.environ.get("TFT_RTSP_URL", "").strip())
     app.state.live_coach = coach
+    app.state.android_session = None
+    app.state.android_coach = None
+    app.state.android_task = None
     tasks = [asyncio.create_task(coach.ingest()), asyncio.create_task(coach.analyze())] if coach.source else []
     try:
         yield
     finally:
+        if app.state.android_task is not None:
+            tasks.append(app.state.android_task)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -105,6 +110,8 @@ async def receive_frame(request: Request):
     if not body.startswith(b"\xff\xd8\xff") or not body.endswith(b"\xff\xd9"):
         raise HTTPException(422, "Invalid JPEG markers")
 
+    if request.headers.get("x-tft-source") == "android":
+        offer_android_frame(request, bytes(body))
     digest = hashlib.sha256(body).digest()
     duplicate = digest == session.last_digest
     session.last_activity = time.monotonic()
@@ -116,6 +123,24 @@ async def receive_frame(request: Request):
         session.frames_received += 1
         session.last_digest = digest
     return {"accepted": True, "duplicate": duplicate}
+
+
+def offer_android_frame(request: Request, frame: bytes):
+    state = request.app.state
+    if state.live_coach.source:
+        raise HTTPException(409, "RTSP mode is active")
+    session_id = request.headers["x-session-id"]
+    coach = state.android_coach
+    if state.android_session != session_id:
+        if coach is not None and time.monotonic() - coach.last_frame < 12:
+            raise HTTPException(409, "Another Android capture is active")
+        if state.android_task is not None:
+            state.android_task.cancel()
+        coach = LiveCoach()
+        state.android_coach = coach
+        state.android_session = session_id
+        state.android_task = asyncio.create_task(coach.analyze())
+    coach.offer_frame(frame, jpeg=True)
 
 
 @app.get("/api/status", dependencies=[Depends(require_token)])
@@ -139,7 +164,10 @@ async def status(request: Request):
 @app.get("/api/advice", dependencies=[Depends(require_token)])
 async def advice(request: Request):
     require_session(request)
-    return {"phase": 1, "advice": None}
+    state = request.app.state
+    if state.android_session == request.headers.get("x-session-id"):
+        return {"phase": 1, **state.android_coach.snapshot()}
+    return {"phase": 1, "status": "Chờ ảnh từ Android", "advice": None, "summary": None}
 
 
 @app.get("/api/live/advice", dependencies=[Depends(require_token)])

@@ -2,10 +2,6 @@ name: Build unsigned iOS IPA
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - 'ios/**'
-      - '.github/workflows/build-ios.yml'
 
 permissions:
   contents: read

@@ -8,3 +8,8 @@ build/
 
 deploy/mediamtx.local.yml
 backend/roi.local.json
+
+android/.gradle/
+android/**/build/
+android/local.properties
+*.apk

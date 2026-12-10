@@ -1,64 +1,36 @@
-# WusDev TFT Coach
+# WusDev TFT Coach cho Android
 
-Moblin hoặc ScreenStream chia sẻ màn hình iPhone qua RTMP. Ubuntu nhận video bằng MediaMTX, lấy frame bằng FFmpeg, đọc HUD bằng OpenCV/Tesseract và hỏi Ollama về kinh tế. WusDev chỉ nhận kết quả qua HTTPS và hiển thị PiP. Người dùng tự bắt đầu chia sẻ và tự thao tác trong TFT.
+WusDev dùng MediaProjection nhận ảnh màn hình sau khi bạn xác nhận trong hộp thoại Android. App gửi JPEG qua HTTPS trực tiếp đến FastAPI và hiển thị kết quả trong cửa sổ nổi có thể kéo. Mỗi lượt gửi cách nhau tối thiểu 2 giây, ảnh có cạnh dài tối đa 960 px. App chỉ đọc màn hình, không gửi thao tác vào TFT.
 
-## 1. Nhận video trên Ubuntu
+## Cài và dùng app
 
-Cần `mediamtx`, `ffmpeg`, `tesseract`, Python 3.10+ và Ollama. MediaMTX có thể chạy từ binary giải nén trong thư mục người dùng. Tải đúng bản Linux từ [MediaMTX](https://mediamtx.org/docs/kickoff/install).
+- Yêu cầu Android 10 trở lên. APK thử nghiệm có chữ ký debug. GitHub Actions **Build Android APK** đóng gói `app-debug.apk`. Nếu build tại máy, dùng JDK 17, Gradle 8.9 và Android SDK 35, rồi chạy `gradle -p android :app:assembleDebug`.
+- Nhập URL HTTPS gốc của FastAPI và API token. Cấp quyền **Cửa sổ nổi**, bấm **Bắt đầu chia sẻ màn hình**, rồi chọn **TFT** nếu máy hỗ trợ chia sẻ một ứng dụng trên Android 14 trở lên. Trên máy chỉ hỗ trợ chia sẻ toàn màn hình, chuyển sang TFT sau khi xác nhận.
+- Kéo cửa sổ tư vấn tới vị trí không che vàng, máu, cấp và vòng đấu. Bấm **Dừng** trong thông báo của WusDev hoặc dùng nút dừng của Android. Nếu từ chối thông báo, quay lại app và bấm **Dừng chia sẻ**.
+- App ghi nhớ địa chỉ máy chủ. Token giữ trong bộ nhớ của phiên, nên cần nhập lại khi mở lại app. Nếu Android chặn overlay trên màn hình cụ thể hoặc game chặn capture bằng cờ bảo mật, nền tảng sẽ quyết định hiển thị và nội dung capture.
 
-```bash
-cp deploy/mediamtx.yml deploy/mediamtx.local.yml
-```
+## Chạy FastAPI trên Ubuntu
 
-Thay `REPLACE_WITH_RANDOM_PASSWORD` bằng mật khẩu dài, ngẫu nhiên trong bản local. Giới hạn TCP 1935 ở mạng riêng. Đổi `rtmpAddress` từ `127.0.0.1:1935` sang `<IP-riêng-Ubuntu>:1935` để chỉ lắng nghe trên địa chỉ muốn dùng, ví dụ IP Tailscale. RTSP đọc nội bộ qua loopback.
-
-```bash
-mediamtx deploy/mediamtx.local.yml
-```
-
-Trong Moblin dùng nguồn **Screen Capture**, H.264 và Custom RTMP. Nếu ứng dụng có ô Server URL và stream key, nhập server `rtmp://<IP-riêng>:1935` và key `tft?user=publisher&pass=<mật-khẩu>`. Nếu ứng dụng nhận một URL đầy đủ, nhập `rtmp://<IP-riêng>:1935/tft?user=publisher&pass=<mật-khẩu>`. Dùng mật khẩu URL-safe. Thử nguồn hình thay đổi khi đã vào TFT. Nếu Moblin đứng hình, dùng ScreenStream làm đối chứng. [Xác thực MediaMTX](https://mediamtx.org/docs/features/authentication)
-
-Qua Internet, dùng IP mạng riêng của Ubuntu qua Cloudflare One Client với private route, hoặc IP Tailscale khi hai thiết bị ở cùng tailnet. Giữ hostname HTTPS qua Cloudflare Tunnel cho API FastAPI, không dùng hostname HTTPS đó trong ô Custom RTMP. Không cần port forward trên router.
-
-## 2. Hiệu chỉnh OCR
-
-Khi nhận được luồng, chụp một frame mẫu có đủ HUD. Lệnh chỉ lưu một ảnh khi bạn chủ động chạy để hiệu chỉnh:
+Android gửi trực tiếp tới FastAPI. MediaMTX, RTMP và FFmpeg chỉ dùng nếu chạy luồng iOS cũ. Trước khi chạy backend, bỏ biến `TFT_RTSP_URL` khỏi terminal để bật đường Android.
 
 ```bash
-ffmpeg -rtsp_transport tcp -i rtsp://127.0.0.1:8554/tft \
-  -vf scale=960:540 -frames:v 1 /tmp/wusdev-calibration.png
-```
-
-Mở ảnh, lấy tọa độ pixel `[x, y, width, height]` của bốn vùng: vòng đấu, vàng, máu **của bạn** và cấp. Tạo `backend/roi.local.json` với các khóa `round`, `gold`, `hp`, `level` và giá trị là mảng tọa độ tương ứng. Vùng phải nằm trong ảnh 960×540. Chọn vùng chỉ chứa chữ số cần đọc và giữ PiP tránh che HUD. Không có tọa độ mặc định vì chúng phụ thuộc kích thước, UI và bố cục luồng. Xoá ảnh mẫu khi đã hiệu chỉnh xong.
-
-## 3. Chạy backend
-
-```bash
+cd /home/meliodas/WusDev-TFT-Coach
 python3 -m venv .venv
 .venv/bin/python -m pip install -r backend/requirements-vision.txt
-export TFT_RTSP_URL=rtsp://127.0.0.1:8554/tft
-export TFT_ROI_FILE=backend/roi.local.json
-export TFT_OLLAMA_MODEL=tft-qwen3:latest
+unset TFT_RTSP_URL
 read -rsp 'TFT API token: ' TFT_API_TOKEN
 export TFT_API_TOKEN
 printf '\n'
 .venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8796
 ```
 
-Nếu chỉ thử luồng video, có thể bỏ `TFT_ROI_FILE`. Backend vẫn báo đã nhận video và chờ hiệu chỉnh OCR. Chỉ đặt `TFT_GAME_PATCH=19.1` nếu xác minh được trận thuộc bản mà model hỗ trợ. Model tham chiếu được huấn luyện cho TFT Set 19 patch 19.1. Backend giữ lời tư vấn tắt khi chưa xác nhận patch. OCR hiện thử nghiệm đọc bốn số liệu HUD và chỉ cung cấp lời khuyên kinh tế `save`, `level` hoặc `roll`. [Tài liệu model](https://github.com/34306/LLM_TFT#prompt-format)
+Giữ Cloudflare Tunnel hiện có trỏ tới `http://127.0.0.1:8796`. Kiểm tra `https://<hostname>/health` trên điện thoại rồi dùng URL gốc trong app. Backend hỗ trợ một phiên capture Android hoạt động tại một thời điểm, trong một worker. Sau khoảng 12 giây không có frame, phiên mới có thể bắt đầu phân tích. Ảnh và kết quả phân tích chỉ ở trong bộ nhớ. API tư vấn yêu cầu cùng token và ID phiên của nguồn Android.
 
-```bash
-curl --fail http://127.0.0.1:8796/health
-curl --fail -H "Authorization: Bearer $TFT_API_TOKEN" \
-  http://127.0.0.1:8796/api/live/advice
-```
+## Bật OCR và tư vấn
 
-Giữ hostname Cloudflare HTTPS hiện có trỏ tới `http://127.0.0.1:8796`. Backend và Ollama chạy một worker trên loopback, API chỉ trả kết quả mới nhất từ một luồng `tft`.
+1. Chụp một màn hình TFT ngang để đo HUD. Nếu dùng ADB đã được người dùng cấp quyền, có thể lấy một ảnh mẫu bằng `adb exec-out screencap -p > /tmp/wusdev-tft.png`. Đổi kích thước ảnh thành **960×540** để đo cùng hệ tọa độ backend. Không lưu ảnh capture trong luồng chạy bình thường.
+2. Tạo `backend/roi.local.json` với các khóa `round`, `gold`, `hp`, `level`. Giá trị mỗi khóa là `[x, y, width, height]` của vùng tương ứng trên ảnh 960×540. Chọn vùng chỉ chứa số cần đọc. Tesseract phải có trên `PATH`. 
+3. Đặt `TFT_ROI_FILE=backend/roi.local.json` trong môi trường trước khi khởi động FastAPI. Khi chưa hiệu chỉnh, app vẫn báo đã nhận frame. Khi có ROI, backend hiển thị những trường đọc đạt ngưỡng OCR.
+4. Ollama mặc định dùng `tft-qwen3:latest` qua `127.0.0.1:11434`. Chỉ đặt `TFT_GAME_PATCH=19.1` khi đã xác minh phiên bản game khớp model. Bản hiện tại chỉ tư vấn kinh tế khi đọc đủ bốn trường HUD. [Giới hạn model](https://github.com/34306/LLM_TFT#limitations)
 
-## 4. Build, ký và thử trên iPhone
-
-Chạy workflow **Build unsigned iOS IPA** rồi tải artifact `WusDev-TFT-Coach-unsigned`. App dùng Bundle ID `app.river3191.autumn57` và chỉ có một target. Ký bằng profile Ad Hoc tương ứng, giữ nguyên Bundle ID và kiểm tra UDID của iPhone có trong profile. Không cần upload chứng chỉ hay profile lên GitHub.
-
-Trong WusDev, nhập URL HTTPS gốc và token rồi bấm **Kết nối**. Thử mở PiP trước, sau đó bật broadcast từ app livestream và vào TFT. Kiểm tra video đầu vào và đồng hồ PiP cùng thay đổi, sau đó kiểm tra lời tư vấn cập nhật khi chuyển vòng. Lặp lại qua 4G/5G. Kết quả cập nhật PiP khi app xuống nền phụ thuộc iOS và còn cần xác minh trên thiết bị thật.
-
-Xem [trạng thái kiểm thử](IMPLEMENTATION_STATUS.md) và [tài liệu dự án ban đầu](docs/PROJECT_BRIEF.md).
+[Xem trạng thái kiểm thử](IMPLEMENTATION_STATUS.md) · [Tài liệu bản iOS trước đây](docs/IOS_LIVESTREAM.md)

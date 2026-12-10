@@ -1,7 +1,7 @@
-# Trạng thái bản livestream ngoài
+# Trạng thái bản Android
 
-- App SwiftUI một target dùng Bundle ID `app.river3191.autumn57`. Đọc API qua HTTPS, lưu token bằng Keychain cục bộ, hiển thị trạng thái và tư vấn trong AVKit PiP.
-- MediaMTX nhận RTMP có xác thực. FFmpeg lấy frame từ RTSP loopback. OCR hỗ trợ ROI hiệu chỉnh trên ảnh 960×540.
-- Ollama nhận dữ liệu HUD đã xác thực, có giới hạn thời gian và chỉ chạy mô hình Set 19 khi người vận hành xác nhận patch 19.1. Backend giữ API Phase 1 để tương thích.
-- Chưa hiệu chỉnh OCR trên ảnh TFT thật, chưa chạy luồng RTMP tới Ubuntu trong phiên Codex và chưa kiểm tra ký/cài IPA hoặc chạy song song livestream và PiP trên iOS 26.
-- Chưa thay đổi Cloudflare Tunnel, Tailscale, Ollama hoặc cấu hình hệ thống.
+- App Android native dùng MediaProjection, foreground service và cửa sổ nổi kéo được. Android yêu cầu người dùng xác nhận từng phiên chia sẻ.
+- Backend giữ API hiện có và xử lý JPEG của Android trực tiếp. Kết quả gắn với session đang gửi frame. Một worker xử lý một nguồn Android hoạt động.
+- OCR bốn vùng HUD và lời khuyên kinh tế dùng pipeline có sẵn. Chưa hiệu chỉnh vùng OCR trên thiết bị Android thật hoặc đo độ trễ.
+- Chưa xác nhận TFT cho capture, overlay hiển thị đúng và hệ thống tiếp tục capture khi thay đổi orientation trên điện thoại thực.
+- Source iOS được giữ lại để tham chiếu. Workflow iOS chuyển sang chạy thủ công. Cấu hình hệ thống, Ollama và Cloudflare Tunnel vẫn giữ nguyên.

@@ -1,4 +1,4 @@
-"""Read the latest MediaMTX frame, recognize calibrated HUD fields and advise."""
+"""Read the latest capture frame, recognize calibrated HUD fields and advise."""
 import asyncio
 import csv
 import io
@@ -18,8 +18,8 @@ HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class LiveCoach:
-    def __init__(self):
-        self.source = os.environ.get("TFT_RTSP_URL", "").strip()
+    def __init__(self, source=""):
+        self.source = source
         self.model = os.environ.get("TFT_OLLAMA_MODEL", "tft-qwen3:latest")
         self.compatible_patch = os.environ.get("TFT_GAME_PATCH") == "19.1"
         self.regions = load_regions(os.environ.get("TFT_ROI_FILE"))
@@ -27,7 +27,7 @@ class LiveCoach:
         self.last_frame = None
         self.state = {}
         self.action = None
-        self.status = "Chờ video từ MediaMTX" if self.source else "Ubuntu chưa cấu hình luồng video"
+        self.status = "Chờ video từ MediaMTX" if self.source else "Chờ ảnh từ Android"
 
     def snapshot(self):
         expired = self.last_frame is not None and time.monotonic() - self.last_frame > 12
@@ -39,6 +39,12 @@ class LiveCoach:
             "advice": None if expired else self.action,
             "summary": None if expired else (" · ".join(details) or None),
         }
+
+    def offer_frame(self, frame, jpeg=False):
+        self.last_frame = time.monotonic()
+        if self.frames.full():
+            self.frames.get_nowait()
+        self.frames.put_nowait((self.last_frame, frame, jpeg))
 
     async def ingest(self):
         while True:
@@ -53,10 +59,7 @@ class LiveCoach:
                 )
                 while True:
                     frame = await asyncio.wait_for(process.stdout.readexactly(WIDTH * HEIGHT), timeout=15)
-                    self.last_frame = time.monotonic()
-                    if self.frames.full():
-                        self.frames.get_nowait()
-                    self.frames.put_nowait((self.last_frame, frame))
+                    self.offer_frame(frame)
             except FileNotFoundError:
                 self.status = "Ubuntu chưa có FFmpeg"
                 return
@@ -74,12 +77,12 @@ class LiveCoach:
     async def analyze(self):
         previous = None
         while True:
-            captured_at, frame = await self.frames.get()
+            captured_at, frame, jpeg = await self.frames.get()
             if not self.regions:
                 self.status = "Đã nhận video · cần hiệu chỉnh vùng OCR"
                 continue
             try:
-                state = await asyncio.to_thread(recognize, frame, self.regions)
+                state = await asyncio.to_thread(recognize, frame, self.regions, jpeg)
             except (ImportError, OSError, ValueError):
                 self.status = "Không chạy được OCR trên Ubuntu"
                 self.action = None
@@ -105,11 +108,11 @@ class LiveCoach:
                     continue
                 if not self.frames.empty() or time.monotonic() - captured_at > 6:
                     # Confirm the next available OCR state before displaying this advice.
-                    validated_at, next_frame = await self.frames.get()
+                    validated_at, next_frame, next_jpeg = await self.frames.get()
                     if time.monotonic() - validated_at > 6:
                         continue
                     try:
-                        next_state = await asyncio.to_thread(recognize, next_frame, self.regions)
+                        next_state = await asyncio.to_thread(recognize, next_frame, self.regions, next_jpeg)
                     except (ImportError, OSError, ValueError):
                         self.status = "Không chạy được OCR trên Ubuntu"
                         continue
@@ -137,11 +140,22 @@ def load_regions(path):
     return regions
 
 
-def recognize(raw, regions):
+def recognize(raw, regions, jpeg=False):
     import cv2
     import numpy as np
 
-    frame = np.frombuffer(raw, dtype=np.uint8).reshape((HEIGHT, WIDTH))
+    pixels = np.frombuffer(raw, dtype=np.uint8)
+    if jpeg:
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as image:
+            if image.format != "JPEG" or max(image.size) > 960:
+                raise ValueError("Expected JPEG with maximum dimension of 960")
+        decoded = cv2.imdecode(pixels, cv2.IMREAD_GRAYSCALE)
+        if decoded is None or decoded.shape[1] <= decoded.shape[0]:
+            return {}
+        frame = cv2.resize(decoded, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
+    else:
+        frame = pixels.reshape((HEIGHT, WIDTH))
     state = {}
     for name, (x, y, w, h) in regions.items():
         crop = cv2.resize(frame[y:y+h, x:x+w], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
